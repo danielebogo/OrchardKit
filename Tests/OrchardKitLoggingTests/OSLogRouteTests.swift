@@ -25,6 +25,7 @@ func osLogRouteMapsLogLevels(
     let timestamp = Date(timeIntervalSince1970: 1_707_728_000)
     let message = LogMessage(
         level: level,
+        privacy: .public,
         message: "Download failed",
         metadata: ["errorCode": "500"],
         fileID: "DownloadService.swift",
