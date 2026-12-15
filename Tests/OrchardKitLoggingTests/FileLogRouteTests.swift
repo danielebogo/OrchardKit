@@ -17,6 +17,7 @@ import Testing
 private func fileRecord(_ text: String) -> LogMessage {
     LogMessage(
         level: .info,
+        privacy: .public,
         message: text,
         fileID: "file",
         function: "log",
