@@ -7,6 +7,197 @@ import Testing
 // - Parent path exists as a file
 // - Log file creation fails
 // - Writable file handle cannot be opened
+// - A suspended write outlives its route and leaves a consumed semaphore
+// - Independent handles overwrite records or use stale lengths after truncation
+// - Unlinked or replaced paths leave the route writing to the wrong inode
+// - Symlink attributes do not reflect the writable target's length
+// - Atomic replacement requires directory write permission
+
+/// Builds short, reproducible records for byte-exact file comparisons.
+private func fileRecord(_ text: String) -> LogMessage {
+    LogMessage(
+        level: .info,
+        message: text,
+        fileID: "file",
+        function: "log",
+        line: 1
+    )
+}
+
+/// Verifies that accepted work survives teardown without keeping the route alive.
+@Test("FileLogRoute drains an accepted write after release on a suspended queue")
+func test_fileLogRoute_suspendedRelease_drainsPendingWrite() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let queue = DispatchQueue(label: "FileLogRouteTests.release")
+    var route: FileLogRoute? = try FileLogRoute(
+        fileURL: url,
+        maxPendingWrites: 1,
+        writeQueue: queue
+    )
+    let isReleased = { [weak route] in route == nil }
+    let record = fileRecord("accepted")
+
+    queue.suspend()
+    route?.log(record)
+    route = nil
+    #expect(isReleased())
+    queue.resume()
+    queue.sync {}
+
+    #expect(try Data(contentsOf: url) == Data("\(record.renderedMessage)\n".utf8))
+}
+
+/// Forces stale offsets by opening both writers before either one appends.
+@Test("FileLogRoute shares the current end and byte limit across routes")
+func test_fileLogRoute_alternatingWriters_appendAndTruncateAtCurrentEnd() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let first = fileRecord("aaa")
+    let second = fileRecord("bbb")
+    let pair = Data("\(first.renderedMessage)\n\(second.renderedMessage)\n".utf8)
+    let a = try FileLogRoute(
+        fileURL: url,
+        maxBytes: pair.count
+    )
+    let b = try FileLogRoute(
+        fileURL: url,
+        maxBytes: pair.count
+    )
+
+    for _ in 0..<2 {
+        a.log(first)
+        a.flushForTesting()
+        b.log(second)
+        b.flushForTesting()
+
+        #expect(try Data(contentsOf: url) == pair)
+    }
+}
+
+/// Verifies complete records from overlapping queues without assuming their relative order.
+@Test("FileLogRoute preserves both writers' records during a burst")
+func test_fileLogRoute_concurrentQueues_preserveAllRecords() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let routes = try [FileLogRoute(fileURL: url), FileLogRoute(fileURL: url)]
+    let records = (0..<128).map { fileRecord("record-\($0)") }
+
+    for (index, record) in records.enumerated() {
+        routes[index % routes.count].log(record)
+    }
+    for route in routes {
+        route.flushForTesting()
+    }
+
+    let contents = try String(
+        contentsOf: url,
+        encoding: .utf8
+    )
+    let lines = contents.split(separator: "\n").map(String.init)
+    #expect(lines.sorted() == records.map(\.renderedMessage).sorted())
+}
+
+/// Checks that queued writes find the current destination, even for a same-size replacement.
+@Test("FileLogRoute follows the path after it is unlinked or replaced", arguments: [false, true])
+func test_fileLogRoute_changedPath_writesToCurrentFile(replace: Bool) throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try Data("old\n".utf8).write(to: url)
+    let route = try FileLogRoute(fileURL: url)
+    let record = fileRecord("current")
+    let prefix = replace ? "new\n" : ""
+    if replace {
+        try Data(prefix.utf8).write(
+            to: url,
+            options: .atomic
+        )
+    } else {
+        try FileManager.default.removeItem(at: url)
+    }
+
+    route.log(record)
+    route.flushForTesting()
+
+    #expect(try Data(contentsOf: url) == Data("\(prefix)\(record.renderedMessage)\n".utf8))
+}
+
+/// Makes the link shorter than the available space while its target fills the limit.
+@Test("FileLogRoute measures and truncates the symlink target")
+func test_fileLogRoute_symlink_boundsTargetWithoutReplacingLink() throws {
+    let manager = FileManager.default
+    let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try manager.createDirectory(
+        at: directory,
+        withIntermediateDirectories: true
+    )
+    defer { try? manager.removeItem(at: directory) }
+    let target = directory.appendingPathComponent("log")
+    let link = directory.appendingPathComponent("link")
+    let record = fileRecord("target")
+    let expected = Data("\(record.renderedMessage)\n".utf8)
+    let limit = expected.count + 4
+    let fullFile = Data(
+        repeating: 65,
+        count: limit
+    )
+    try fullFile.write(to: target)
+    try manager.createSymbolicLink(
+        atPath: link.path,
+        withDestinationPath: "log"
+    )
+    let route = try FileLogRoute(
+        fileURL: link,
+        maxBytes: limit
+    )
+
+    route.log(record)
+    route.flushForTesting()
+
+    #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == "log")
+    #expect(try Data(contentsOf: target) == expected)
+}
+
+/// A second hard link also detects replacement when running with elevated privileges.
+@Test("FileLogRoute truncates a writable file in a read-only directory")
+func test_fileLogRoute_readOnlyParent_truncatesInPlace() throws {
+    let manager = FileManager.default
+    let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try manager.createDirectory(
+        at: directory,
+        withIntermediateDirectories: true
+    )
+    defer {
+        try? manager.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: directory.path
+        )
+        try? manager.removeItem(at: directory)
+    }
+    let url = directory.appendingPathComponent("log")
+    let alias = directory.appendingPathComponent("alias")
+    let record = fileRecord("next")
+    let expected = Data("\(record.renderedMessage)\n".utf8)
+    try Data("old".utf8).write(to: url)
+    try manager.linkItem(
+        at: url,
+        to: alias
+    )
+    try manager.setAttributes(
+        [.posixPermissions: 0o555],
+        ofItemAtPath: directory.path
+    )
+    let route = try FileLogRoute(
+        fileURL: url,
+        maxBytes: expected.count
+    )
+
+    route.log(record)
+    route.flushForTesting()
+
+    #expect(try Data(contentsOf: url) == expected)
+    #expect(try Data(contentsOf: alias) == expected)
+}
 
 @Test("FileLogRoute writes only info and error logs")
 func fileLogRouteWritesOnlyInfoAndErrorLogs() throws {

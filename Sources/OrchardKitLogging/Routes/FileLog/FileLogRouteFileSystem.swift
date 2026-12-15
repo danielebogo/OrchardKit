@@ -2,7 +2,7 @@ import Foundation
 
 /// Provides file-system operations used while preparing and writing a file log route.
 struct FileLogRouteFileSystem {
-    /// The file manager used to inspect paths, create directories, and read attributes.
+    /// The file manager used to inspect paths and create directories.
     let fileManager: FileManager
 
     /// The operation used to create the log file when it does not exist.
@@ -29,10 +29,16 @@ struct FileLogRouteFileSystem {
     ) {
         self.fileManager = fileManager
         self.createFileAction = createFile ?? { path, contents in
-            fileManager.createFile(
-                atPath: path,
-                contents: contents
-            )
+            // A second route may have already opened and written the file since the existence check.
+            do {
+                try (contents ?? Data()).write(
+                    to: URL(fileURLWithPath: path),
+                    options: .withoutOverwriting
+                )
+                return true
+            } catch {
+                return false
+            }
         }
         self.createDirectoryAction = createDirectory ?? { url, createIntermediates in
             try fileManager.createDirectory(
