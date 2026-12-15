@@ -1,5 +1,10 @@
 # Lessons Learned
 
+## 2026-12-15
+- For queued writes, keep the permit and storage alive through completion; test release with the queue suspended.
+- Exercise protocol defaults with delegating clients and verify privacy before routing events to any destination.
+- Test path dependencies from a renamed checkout and compile test targets for each supported SDK.
+
 ## 2026-02-24
 - Avoid defaulting to `@unchecked Sendable` for production types just to satisfy test-time concurrency warnings.
 - If a warning comes from a stress-test shape (`@Sendable` closure captures), prefer refactoring the test strategy before weakening type-safety guarantees.
