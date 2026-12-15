@@ -3,7 +3,7 @@ public protocol LogRoute {
     /// The stable route kind used for route-specific lookups.
     var routeType: LogRouteType { get }
 
-    /// Returns whether this route accepts logs at the supplied level.
+    /// Gates all verbosity levels. The logger requires both filters to pass.
     ///
     /// - Parameter level: The log level being evaluated.
     /// - Returns: `true` when the route should receive logs at `level`.
@@ -28,6 +28,11 @@ public protocol LogRoute {
 
 /// Provides default route behavior for custom log routes.
 public extension LogRoute {
+    /// Leaves level decisions to the verbosity-aware filter unless overridden.
+    func isEnabled(for level: LogLevel) -> Bool {
+        true
+    }
+
     var routeType: LogRouteType {
         .custom(String(describing: type(of: self)))
     }
@@ -43,7 +48,6 @@ public extension LogRoute {
         for level: LogLevel,
         verbosity: LogVerbosity
     ) -> Bool {
-        isEnabled(for: level)
-            && verbosity == .default
+        verbosity == .default
     }
 }

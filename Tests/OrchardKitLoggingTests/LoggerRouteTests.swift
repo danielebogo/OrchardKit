@@ -12,6 +12,7 @@ func loggerRoutesMessagesToAllRoutes() throws {
     logger.log(
         .warning,
         "Sync delayed",
+        privacy: .public,
         metadata: ["attempt": "1", "screen": "home"],
         fileID: "SyncViewModel.swift",
         function: "refresh()",
@@ -47,7 +48,8 @@ func loggerRoutesLowVerbosityLogsOnlyToMatchingRoutes() {
     logger.log(
         .debug,
         "low detail",
-        verbosity: .low
+        verbosity: .low,
+        privacy: .public
     )
 
     #expect(defaultRoute.messages.isEmpty)

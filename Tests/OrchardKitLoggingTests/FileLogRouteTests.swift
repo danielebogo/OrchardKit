@@ -30,19 +30,23 @@ func fileLogRouteWritesOnlyInfoAndErrorLogs() throws {
 
     logger.log(
         .debug,
-        "debug"
+        "debug",
+        privacy: .public
     )
     logger.log(
         .info,
-        "info"
+        "info",
+        privacy: .public
     )
     logger.log(
         .error,
-        "error"
+        "error",
+        privacy: .public
     )
     logger.log(
         .warning,
-        "warning"
+        "warning",
+        privacy: .public
     )
     fileRoute.flushForTesting()
 
@@ -79,12 +83,14 @@ func fileLogRouteSkipsLowVerbosityLogsByDefault() throws {
 
     logger.log(
         .info,
-        "default info"
+        "default info",
+        privacy: .public
     )
     logger.log(
         .info,
         "low info",
-        verbosity: .low
+        verbosity: .low,
+        privacy: .public
     )
     fileRoute.flushForTesting()
 
@@ -120,12 +126,14 @@ func fileLogRouteCanIncludeLowVerbosityLogs() throws {
 
     logger.log(
         .info,
-        "default info"
+        "default info",
+        privacy: .public
     )
     logger.log(
         .info,
         "low info",
-        verbosity: .low
+        verbosity: .low,
+        privacy: .public
     )
     fileRoute.flushForTesting()
 
@@ -162,7 +170,8 @@ func fileLogRouteCapsFileSize() throws {
     for index in 0..<30 {
         logger.log(
             .info,
-            "payload-\(index)-abcdefghijklmnopqrstuvwxyz"
+            "payload-\(index)-abcdefghijklmnopqrstuvwxyz",
+            privacy: .public
         )
     }
     fileRoute.flushForTesting()
@@ -199,6 +208,7 @@ func fileLogRouteKeepsNextWritableMessageAfterTruncation() throws {
 
     let firstMessage = LogMessage(
         level: .info,
+        privacy: .public,
         message: "before-truncation-marker-abcdefghijklmnopqrstuvwxyz",
         fileID: "FileLogRouteTests.swift",
         function: "fileLogRouteKeepsNextWritableMessageAfterTruncation()",
@@ -206,6 +216,7 @@ func fileLogRouteKeepsNextWritableMessageAfterTruncation() throws {
     )
     let sentinelMessage = LogMessage(
         level: .info,
+        privacy: .public,
         message: "after-truncation-sentinel",
         fileID: "FileLogRouteTests.swift",
         function: "fileLogRouteKeepsNextWritableMessageAfterTruncation()",
@@ -406,11 +417,13 @@ func fileLogRouteDropsWritesWhenPendingLimitIsReached() throws {
     writeQueue.suspend()
     logger.log(
         .info,
-        "first"
+        "first",
+        privacy: .public
     )
     logger.log(
         .info,
-        "second"
+        "second",
+        privacy: .public
     )
     writeQueue.resume()
     fileRoute.flushForTesting()
