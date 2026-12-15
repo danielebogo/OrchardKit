@@ -6,7 +6,7 @@ public struct LogMessage: Equatable, Sendable {
     public let level: LogLevel
     /// The verbosity requested by the caller.
     public let verbosity: LogVerbosity
-    /// The caller-provided message text.
+    /// The caller-provided text for public events, or a placeholder for private events.
     public let message: String
     /// Additional key-value details attached to the message.
     public let metadata: [String: String]
@@ -24,6 +24,7 @@ public struct LogMessage: Equatable, Sendable {
     /// - Parameters:
     ///   - level: The severity of the event.
     ///   - verbosity: The verbosity requested by the caller.
+    ///   - privacy: The disclosure policy applied before storing any payload.
     ///   - message: The message text to route.
     ///   - metadata: Additional key-value details to render with the message.
     ///   - fileID: The Swift file identifier for the call site.
@@ -33,6 +34,7 @@ public struct LogMessage: Equatable, Sendable {
     public init(
         level: LogLevel,
         verbosity: LogVerbosity = .default,
+        privacy: LogPrivacy = .private,
         message: String,
         metadata: [String: String] = [:],
         fileID: String,
@@ -42,8 +44,14 @@ public struct LogMessage: Equatable, Sendable {
     ) {
         self.level = level
         self.verbosity = verbosity
-        self.message = message
-        self.metadata = metadata
+        switch privacy {
+        case .private:
+            self.message = "<private>"
+            self.metadata = [:]
+        case .public:
+            self.message = message
+            self.metadata = metadata
+        }
         self.fileID = fileID
         self.function = function
         self.line = line

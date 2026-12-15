@@ -32,3 +32,36 @@ public enum FileLogRouteError: Error {
         underlyingError: any Error
     )
 }
+
+/// Preserves the unlabeled constructors used by clients of OrchardKit 0.1.
+public extension FileLogRouteError {
+    /// Wraps the parent directory creation failure without dropping its original cause.
+    @available(*, deprecated, renamed: "failedToCreateParentDirectory(parentDirectoryURL:underlyingError:)")
+    static func failedToCreateParentDirectory(
+        _ url: URL,
+        _ error: any Error
+    ) -> Self {
+        .failedToCreateParentDirectory(parentDirectoryURL: url, underlyingError: error)
+    }
+
+    /// Identifies the path blocking directory creation.
+    @available(*, deprecated, renamed: "parentPathIsNotDirectory(parentDirectoryURL:)")
+    static func parentPathIsNotDirectory(_ url: URL) -> Self {
+        .parentPathIsNotDirectory(parentDirectoryURL: url)
+    }
+
+    /// Identifies the file the route could not create.
+    @available(*, deprecated, renamed: "failedToCreateFile(fileURL:)")
+    static func failedToCreateFile(_ url: URL) -> Self {
+        .failedToCreateFile(fileURL: url)
+    }
+
+    /// Preserves the underlying file opening failure.
+    @available(*, deprecated, renamed: "failedToOpenFile(fileURL:underlyingError:)")
+    static func failedToOpenFile(
+        _ url: URL,
+        _ error: any Error
+    ) -> Self {
+        .failedToOpenFile(fileURL: url, underlyingError: error)
+    }
+}

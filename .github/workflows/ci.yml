@@ -35,3 +35,15 @@ jobs:
 
       - name: Run tests
         run: swift test
+
+      - name: Compile iOS libraries and simulator tests
+        run: |
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          swift build --triple arm64-apple-ios15.0-simulator --sdk "$sdk"
+          swift build --build-tests --triple arm64-apple-ios17.0-simulator --sdk "$sdk"
+
+      - name: Compile tvOS libraries and simulator tests
+        run: |
+          sdk="$(xcrun --sdk appletvsimulator --show-sdk-path)"
+          swift build --triple arm64-apple-tvos15.0-simulator --sdk "$sdk"
+          swift build --build-tests --triple arm64-apple-tvos17.0-simulator --sdk "$sdk"

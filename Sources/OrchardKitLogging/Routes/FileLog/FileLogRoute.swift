@@ -4,7 +4,7 @@ import Foundation
 ///
 /// The route writes on a background utility queue, accepts `.info` and `.error` messages, truncates the file when the
 /// next write would exceed `maxBytes`, and drops new messages when `maxPendingWrites` are already queued.
-public final class FileLogRoute: LogRoute, LogFileLocationProviding {
+public final class FileLogRoute: LogRoute, LogFileLocationProviding, CombinedFilterRoute {
     /// The file URL where messages are written.
     public let logFileURL: URL
     /// The route identity used for logger lookups.
@@ -20,13 +20,11 @@ public final class FileLogRoute: LogRoute, LogFileLocationProviding {
     /// The maximum verbosity this route accepts.
     public let verbosity: LogVerbosity
 
-    private let fileSystem: FileLogRouteFileSystem
+    /// Retained by accepted writes until they finish, even after the route is released.
+    private let storage: FileLogRouteStorage
     private let writeQueue: DispatchQueue
     private let writeQueueKey = DispatchSpecificKey<Void>()
     private let pendingWrites: DispatchSemaphore
-
-    private var fileHandle: FileHandle?
-    private var currentSize: Int = 0
 
     /// Creates a file route that writes to a specific URL.
     ///
@@ -101,17 +99,16 @@ public final class FileLogRoute: LogRoute, LogFileLocationProviding {
         self.verbosity = verbosity
         self.maxBytes = maxBytes
         self.maxPendingWrites = maxPendingWrites
-        self.fileSystem = fileSystem
+        self.storage = try FileLogRouteStorage(
+            fileURL: fileURL,
+            fileSystem: fileSystem
+        )
         self.writeQueue = writeQueue
         self.pendingWrites = DispatchSemaphore(value: maxPendingWrites)
         self.writeQueue.setSpecific(
             key: writeQueueKey,
             value: ()
         )
-
-        try writeQueue.sync {
-            try prepareFileIfNeeded()
-        }
     }
 
     /// Creates a file route using the package default directory and the provided filename.
@@ -168,7 +165,14 @@ public final class FileLogRoute: LogRoute, LogFileLocationProviding {
         return baseDirectory.appendingPathComponent(fileName)
     }
 
-    /// Returns whether this route should receive a message with the requested level and verbosity.
+    /// Checks whether this level can be logged independently of verbosity.
+    public func isEnabled(
+        for level: LogLevel
+    ) -> Bool {
+        level == .info || level == .error
+    }
+
+    /// Checks both verbosity and level for direct callers.
     ///
     /// File logging currently accepts `.info` and `.error` messages when the route verbosity includes the requested
     /// verbosity.
@@ -176,12 +180,6 @@ public final class FileLogRoute: LogRoute, LogFileLocationProviding {
     /// - Parameters:
     ///   - level: The severity of the candidate message.
     ///   - verbosity: The verbosity requested by the log call.
-    public func isEnabled(
-        for level: LogLevel
-    ) -> Bool {
-        level == .info || level == .error
-    }
-
     public func isEnabled(
         for level: LogLevel,
         verbosity: LogVerbosity
@@ -193,14 +191,18 @@ public final class FileLogRoute: LogRoute, LogFileLocationProviding {
     /// Queues a message for file output.
     ///
     /// If `maxPendingWrites` messages are already queued, the message is dropped instead of blocking the caller.
+    /// Accepted writes finish asynchronously even after the route is released.
     public func log(_ message: LogMessage) {
         if pendingWrites.wait(timeout: .now()) == .timedOut {
             return
         }
 
-        let workItem = DispatchWorkItem { [weak self] in
-            defer { self?.pendingWrites.signal() }
-            self?.write(message)
+        let workItem = DispatchWorkItem { [storage, pendingWrites, maxBytes] in
+            defer { pendingWrites.signal() }
+            storage.append(
+                Data("\(message.renderedMessage)\n".utf8),
+                maxBytes: maxBytes
+            )
         }
 
         writeQueue.async(execute: workItem)
@@ -212,145 +214,6 @@ public final class FileLogRoute: LogRoute, LogFileLocationProviding {
         }
 
         writeQueue.sync {}
-    }
-
-    private func write(_ message: LogMessage) {
-        let renderedMessage = "\(message.renderedMessage)\n"
-
-        if let data = renderedMessage.data(using: .utf8) {
-            append(data)
-        }
-    }
-
-    private func append(_ data: Data) {
-        if data.count > maxBytes {
-            return
-        }
-
-        if currentSize + data.count > maxBytes {
-            let truncateSucceeded = truncateFile()
-            if !truncateSucceeded {
-                return
-            }
-
-            if currentSize + data.count > maxBytes {
-                return
-            }
-        }
-
-        if fileHandle == nil {
-            try? openFileHandle()
-        }
-
-        if let fileHandle {
-            do {
-                try fileHandle.write(contentsOf: data)
-                currentSize += data.count
-            } catch {
-                closeFileHandle()
-                currentSize = existingFileSize()
-            }
-        }
-    }
-
-    private func prepareFileIfNeeded() throws {
-        try createParentDirectoryIfNeeded()
-        try createFileIfNeeded()
-        currentSize = existingFileSize()
-        try openFileHandle()
-    }
-
-    private func createParentDirectoryIfNeeded() throws {
-        let parentDirectory = logFileURL.deletingLastPathComponent()
-        var isDirectory = ObjCBool(false)
-
-        if fileSystem.fileManager.fileExists(
-            atPath: parentDirectory.path,
-            isDirectory: &isDirectory
-        ) {
-            if isDirectory.boolValue {
-                return
-            }
-
-            throw FileLogRouteError.parentPathIsNotDirectory(
-                parentDirectoryURL: parentDirectory
-            )
-        }
-
-        do {
-            try fileSystem.createDirectory(
-                at: parentDirectory,
-                withIntermediateDirectories: true
-            )
-        } catch {
-            throw FileLogRouteError.failedToCreateParentDirectory(
-                parentDirectoryURL: parentDirectory,
-                underlyingError: error
-            )
-        }
-    }
-
-    private func createFileIfNeeded() throws {
-        if fileSystem.fileManager.fileExists(atPath: logFileURL.path) {
-            return
-        }
-
-        let created = fileSystem.createFile(
-            atPath: logFileURL.path,
-            contents: Data()
-        )
-        if created {
-            return
-        }
-
-        throw FileLogRouteError.failedToCreateFile(fileURL: logFileURL)
-    }
-
-    private func existingFileSize() -> Int {
-        let attributes = try? fileSystem.fileManager.attributesOfItem(atPath: logFileURL.path)
-        let fileSize = attributes?[.size] as? NSNumber
-
-        return fileSize?.intValue ?? 0
-    }
-
-    private func openFileHandle() throws {
-        do {
-            let handle = try fileSystem.openFileHandle(forWritingTo: logFileURL)
-            try handle.seekToEnd()
-            fileHandle = handle
-        } catch {
-            fileHandle = nil
-            throw FileLogRouteError.failedToOpenFile(
-                fileURL: logFileURL,
-                underlyingError: error
-            )
-        }
-    }
-
-    private func closeFileHandle() {
-        if let fileHandle {
-            try? fileHandle.close()
-            self.fileHandle = nil
-        }
-    }
-
-    private func truncateFile() -> Bool {
-        closeFileHandle()
-
-        do {
-            try Data().write(
-                to: logFileURL,
-                options: .atomic
-            )
-        } catch {
-            currentSize = existingFileSize()
-            try? openFileHandle()
-            return false
-        }
-
-        currentSize = existingFileSize()
-        try? openFileHandle()
-        return true
     }
 
     private static func makeWriteQueue() -> DispatchQueue {

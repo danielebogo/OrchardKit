@@ -44,10 +44,11 @@ import PackageDescription
 
 let package = Package(
     name: "MyApp",
+    platforms: [.iOS(.v15), .tvOS(.v15), .macOS(.v12)],
     dependencies: [
         .package(
             url: "https://github.com/danielebogo/OrchardKit.git",
-            .upToNextMinor(from: "0.1.0")
+            .upToNextMinor(from: "0.2.0")
         )
     ],
     targets: [
@@ -69,6 +70,16 @@ Import the logging module where you need it:
 ```swift
 import OrchardKitLogging
 ```
+
+## Migrating from 0.1
+
+- **Private by default:** both `Logger.log` and direct `LogMessage` construction replace the text with `<private>` and discard metadata before any route sees the event. Level, timestamp and source location remain available. Do not put secrets in source fields. Use `privacy: .public` only for text and metadata safe to persist in full.
+- **Existing logs are not sanitized.** Rotate or remove old files according to your retention policy before sharing support logs. Upgrading only changes new entries.
+- Ordinary calls still compile. Stored references to `Logger.log` or `LogMessage.init` must include the new privacy parameter or use a closure that supplies the intended policy.
+- Custom routes can implement either filter, both or neither. The logger requires both filters to pass. The default level filter accepts all levels; the default verbosity filter accepts only `.default`. A direct call to one filter no longer implies the other.
+- The first-file helpers now return the first file-backed route, including custom routes. Use `logFileURL(for: .file)` to select only the default kind.
+- Prefer labeled error constructors such as `.failedToCreateFile(fileURL: url)`. The unlabeled forms are deprecated.
+- For typed defaults add the `OrchardKit` product and import Foundation and OrchardKit. Create concrete keys for `String`, `Bool`, `Int`, `Float`, `Double`, `Data`, `Date`, `URL` or `[String]`. Generic helpers can receive a key and use the subscript or `UserDefault`. Encode other models explicitly as `Data` and migrate existing values before changing representation.
 
 ## Create A Logger
 
@@ -106,7 +117,7 @@ logger.addRoute(
 ## Write Logs
 
 ```swift
-logger.log(.notice, "App launched")
+logger.log(.notice, "App launched", privacy: .public)
 logger.log(.info, "Sync started")
 logger.log(.debug, "Prepared request payload")
 logger.log(.trace, "Entered refresh pipeline")
@@ -130,14 +141,14 @@ Routes also have a verbosity setting:
 - `.default` routes receive only default logs
 - `.low` routes receive default and low logs
 
-You can attach metadata too:
+You can attach metadata too. This example explicitly allows every route to see both the message and the retry count:
 
 ```swift
 logger.log(
     .error,
     "Upload failed",
+    privacy: .public,
     metadata: [
-        "episodeId": "123",
         "retry": "1"
     ]
 )
@@ -163,7 +174,9 @@ Current behavior:
 - writes on a background utility queue
 - stores logs as UTF-8 text
 - truncates the file if the next write would exceed `maxBytes`
-- drops new writes when `maxPendingWrites` is reached, so bursts cannot grow memory without a bound
+- drops individual records larger than `maxBytes` and new writes beyond `maxPendingWrites`
+- serializes writes within this process, follows file replacement on subsequent writes, and truncates in place
+- lets accepted writes finish after route release; background I/O failures can drop a record and the next write retries setup
 
 Create a file route with the default location:
 
@@ -278,7 +291,7 @@ swift test
 
 ## Release Checklist
 
-Use SemVer for every public release. The initial package release is `v0.1.0`.
+Use SemVer for every public release. Keep the installation example aligned with the latest release.
 
 1. Confirm the package is ready:
 
@@ -293,11 +306,11 @@ swift test
 
 3. Create an annotated tag from the reviewed commit:
 
-Replace `v0.1.0` with the chosen version after the initial release.
+Replace `v0.2.0` with the chosen version.
 
 ```bash
-git tag -a v0.1.0 -m "Release v0.1.0"
-git push origin v0.1.0
+git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin v0.2.0
 ```
 
 4. Create a GitHub release from the tag and include:

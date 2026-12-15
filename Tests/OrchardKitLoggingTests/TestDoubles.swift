@@ -5,11 +5,6 @@ import os
 final class SpyRoute: LogRoute {
     private(set) var messages: [LogMessage] = []
 
-    /// Accepts every log level.
-    func isEnabled(for _: LogLevel) -> Bool {
-        true
-    }
-
     func log(_ message: LogMessage) {
         messages.append(message)
     }
@@ -101,11 +96,6 @@ final class VerbositySpyRoute: LogRoute {
     private let routeVerbosity: LogVerbosity
 
     private(set) var messages: [LogMessage] = []
-
-    /// Accepts every log level before applying verbosity filtering.
-    func isEnabled(for _: LogLevel) -> Bool {
-        true
-    }
 
     init(verbosity: LogVerbosity) {
         self.routeVerbosity = verbosity

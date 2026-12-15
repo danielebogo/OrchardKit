@@ -32,6 +32,7 @@ public final class Logger {
     ///   - level: The severity of the event.
     ///   - message: A lazily evaluated message string.
     ///   - verbosity: The verbosity requested for this message.
+    ///   - privacy: Whether message text and metadata may be disclosed to routes.
     ///   - metadata: Lazily evaluated key-value details attached to the message.
     ///   - fileID: The Swift file identifier for the call site.
     ///   - function: The function name for the call site.
@@ -41,6 +42,7 @@ public final class Logger {
         _ level: LogLevel,
         _ message: @autoclosure () -> String,
         verbosity: LogVerbosity = .default,
+        privacy: LogPrivacy = .private,
         metadata: @autoclosure () -> [String: String] = [:],
         fileID: String = #fileID,
         function: String = #function,
@@ -58,6 +60,7 @@ public final class Logger {
         let payload = LogMessage(
             level: level,
             verbosity: verbosity,
+            privacy: privacy,
             message: message(),
             metadata: metadata(),
             fileID: fileID,
@@ -114,11 +117,11 @@ public final class Logger {
         verbosity: LogVerbosity
     ) -> [any LogRoute] {
         let snapshot = lock.withLock { routes }
-        return snapshot.filter {
-            $0.isEnabled(
-                for: level,
-                verbosity: verbosity
-            )
+        return snapshot.filter { route in
+            if !route.isEnabled(for: level, verbosity: verbosity) {
+                return false
+            }
+            return route is any CombinedFilterRoute || route.isEnabled(for: level)
         }
     }
 
