@@ -69,6 +69,121 @@ struct UserDefaultTests {
         #expect(userDefaults[.dataTestValue] == data)
     }
 
+    // Failure modes:
+    // - Generic callers cannot use a supported key without concrete overloads.
+    // - URL storage bypasses Foundation's URL representation.
+    // - Invalid stored values bypass the fallback, or nil leaves a value behind.
+    // - A public initializer admits unsupported model types.
+
+    /// Checks that a caller needs only a typed key to use either API.
+    @Test("Generic access shares storage between the wrapper and subscript")
+    func test_genericAccess_supportedKeys_shareStorage() throws {
+        let defaults = try #require(makeUserDefaults())
+
+        try checkSharedStorage(
+            key: UserDefaults.Key<URL>(name: "link"),
+            value: #require(URL(string: "https://example.com/path?q=1")),
+            defaults: defaults
+        )
+        checkSharedStorage(
+            key: UserDefaults.Key<[String]>(name: "names"),
+            value: ["first", "second"],
+            defaults: defaults
+        )
+    }
+
+    /// Exercises both directions without knowing the key's concrete value type.
+    private func checkSharedStorage<Value: Equatable>(
+        key: UserDefaults.Key<Value>,
+        value: Value,
+        defaults: UserDefaults
+    ) {
+        var wrapper = UserDefault(
+            key: key,
+            userDefaults: defaults
+        )
+
+        wrapper.wrappedValue = value
+
+        #expect(defaults[key] == value)
+        wrapper.delete()
+        #expect(defaults.object(forKey: key.name) == nil)
+        defaults[key] = value
+        #expect(wrapper.wrappedValue == value)
+    }
+
+    /// Ensures URL writes use Foundation's URL overload, including for non-file URLs.
+    @Test("Foundation can read URLs stored with a typed key")
+    func test_subscript_urlWrite_foundationReadsURL() throws {
+        let defaults = try #require(makeUserDefaults())
+        let key = UserDefaults.Key<URL>(name: "link")
+        let link = try #require(URL(string: "https://example.com/a%20b?q=1"))
+
+        defaults[key] = link
+
+        #expect(defaults.url(forKey: key.name) == link)
+    }
+
+    /// Verifies that existing Foundation file URLs need no conversion.
+    @Test("Typed keys can read file URLs stored by Foundation")
+    func test_subscript_foundationFileURL_readsURL() throws {
+        let defaults = try #require(makeUserDefaults())
+        let key = UserDefaults.Key<URL>(name: "file")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("a file")
+
+        defaults.set(
+            file,
+            forKey: key.name
+        )
+
+        #expect(defaults[key] == defaults.url(forKey: key.name))
+        #expect(defaults[key] != nil)
+    }
+
+    /// Confirms an invalid array is neither coerced nor replaced by its fallback.
+    @Test("Mixed arrays use the wrapper fallback without modifying storage")
+    func test_wrappedValue_mixedArray_returnsFallback() throws {
+        let defaults = try #require(makeUserDefaults())
+        let key = UserDefaults.Key<[String]>(name: "names")
+        let wrapper = UserDefault(
+            key: key,
+            userDefaults: defaults,
+            defaultValue: ["fallback"]
+        )
+
+        defaults.set(
+            ["first", 2] as [Any],
+            forKey: key.name
+        )
+
+        #expect(defaults[key] == nil)
+        #expect(wrapper.wrappedValue == ["fallback"])
+        #expect(defaults.array(forKey: key.name)?.count == 2)
+    }
+
+    /// Distinguishes an empty array from a missing entry.
+    @Test("An empty string array skips the lazy fallback until removed")
+    func test_subscript_emptyArray_defersFallbackUntilRemoval() throws {
+        let defaults = try #require(makeUserDefaults())
+        let key = UserDefaults.Key<[String]>(name: "names")
+        var calls = 0
+        func fallback() -> [String] {
+            calls += 1
+            return ["fallback"]
+        }
+
+        defaults[key] = []
+
+        #expect(defaults.stringArray(forKey: key.name) == [])
+        #expect(defaults[key, default: fallback()] == [])
+        #expect(calls == 0)
+        defaults[key] = nil
+        #expect(defaults[key, default: fallback()] == ["fallback"])
+        #expect(calls == 1)
+        #expect(defaults.object(forKey: key.name) == nil)
+    }
+
+    #if os(macOS)
     @Test("Unsupported UserDefaults values fail to compile")
     func unsupportedUserDefaultsValuesFailToCompile() throws {
         let packageDirectory = try #require(packageDirectoryURL())
@@ -93,8 +208,9 @@ struct UserDefaultTests {
                 "'init(name:)' is unavailable"
             )
         )
-        #expect(result.output.contains("supports only String, Bool, Int, Float, Double, Data, and Date"))
+        #expect(result.output.contains("UserDefaults.Key supports only String, Bool, Int, Float, Double, Data, Date, URL, and [String]"))
     }
+    #endif
 
     private func makeUserDefaults() -> UserDefaults? {
         let suiteName = "UserDefaultTests.\(UUID().uuidString)"
@@ -107,6 +223,7 @@ struct UserDefaultTests {
         return userDefaults
     }
 
+    #if os(macOS)
     private func buildCompileProbe(
         packageDirectory: URL,
         source: String
@@ -137,7 +254,7 @@ struct UserDefaultTests {
                 .macOS(.v12),
             ],
             dependencies: [
-                .package(path: "\(swiftStringLiteral(packageDirectory.path))"),
+                .package(name: "LocalOrchardKit", path: "\(swiftStringLiteral(packageDirectory.path))"),
             ],
             targets: [
                 .executableTarget(
@@ -145,7 +262,7 @@ struct UserDefaultTests {
                     dependencies: [
                         .product(
                             name: "OrchardKit",
-                            package: "OrchardKit"
+                            package: "LocalOrchardKit"
                         ),
                     ]
                 ),
@@ -205,4 +322,5 @@ struct UserDefaultTests {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
     }
+    #endif
 }
