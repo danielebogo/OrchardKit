@@ -34,14 +34,27 @@ final class FileLogRouteStorage {
         }
 
         do {
-            let handle = try currentHandle()
-            try Self.writerLock.withLock {
-                let size = try handle.seekToEnd()
-                if size > UInt64(maxBytes - data.count) {
-                    try handle.truncate(atOffset: 0)
-                    try handle.seek(toOffset: 0)
+            // Reopening can itself race with rotation. Bound retries if the path keeps changing.
+            for _ in 0..<3 {
+                let candidate = try file ?? prepareFile()
+                file = candidate
+                let written = try Self.writerLock.withLock {
+                    if !matchesDestination(candidate) {
+                        return false
+                    }
+                    let handle = candidate.handle
+                    let size = try handle.seekToEnd()
+                    if size > UInt64(maxBytes - data.count) {
+                        try handle.truncate(atOffset: 0)
+                        try handle.seek(toOffset: 0)
+                    }
+                    try handle.write(contentsOf: data)
+                    return true
                 }
-                try handle.write(contentsOf: data)
+                if written {
+                    return
+                }
+                file = nil
             }
         } catch {
             // Background failures drop this record; retry setup on the next accepted write.
@@ -49,19 +62,12 @@ final class FileLogRouteStorage {
         }
     }
 
-    /// Follows symlinks and reopens only after removal, replacement, or a previous failure.
-    private func currentHandle() throws -> FileHandle {
+    /// Check the current target after acquiring the write lock, following symlinks.
+    private func matchesDestination(_ file: OpenFile) -> Bool {
         var target = stat()
-        if let file,
-           stat(logFileURL.path, &target) == 0,
-           target.st_dev == file.device,
-           target.st_ino == file.inode {
-            return file.handle
-        }
-
-        let opened = try prepareFile()
-        file = opened
-        return opened.handle
+        return stat(logFileURL.path, &target) == 0
+            && target.st_dev == file.device
+            && target.st_ino == file.inode
     }
 
     /// Creates missing paths and checks that the writable file supports seeking.

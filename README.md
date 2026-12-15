@@ -74,6 +74,8 @@ import OrchardKitLogging
 ## Migrating from 0.1
 
 - **Private by default:** both `Logger.log` and direct `LogMessage` construction replace the text with `<private>` and discard metadata before any route sees the event. Level, timestamp and source location remain available. Do not put secrets in source fields. Use `privacy: .public` only for text and metadata safe to persist in full.
+- **Existing logs are not sanitized.** Rotate or remove old files according to your retention policy before sharing support logs. Upgrading only changes new entries.
+- Ordinary calls still compile. Stored references to `Logger.log` or `LogMessage.init` must include the new privacy parameter or use a closure that supplies the intended policy.
 - Custom routes can implement either filter, both or neither. The logger requires both filters to pass. The default level filter accepts all levels; the default verbosity filter accepts only `.default`. A direct call to one filter no longer implies the other.
 - The first-file helpers now return the first file-backed route, including custom routes. Use `logFileURL(for: .file)` to select only the default kind.
 - Prefer labeled error constructors such as `.failedToCreateFile(fileURL: url)`. The unlabeled forms are deprecated.

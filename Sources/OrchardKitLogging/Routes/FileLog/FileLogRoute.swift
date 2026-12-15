@@ -4,7 +4,7 @@ import Foundation
 ///
 /// The route writes on a background utility queue, accepts `.info` and `.error` messages, truncates the file when the
 /// next write would exceed `maxBytes`, and drops new messages when `maxPendingWrites` are already queued.
-public final class FileLogRoute: LogRoute, LogFileLocationProviding {
+public final class FileLogRoute: LogRoute, LogFileLocationProviding, CombinedFilterRoute {
     /// The file URL where messages are written.
     public let logFileURL: URL
     /// The route identity used for logger lookups.
@@ -165,7 +165,14 @@ public final class FileLogRoute: LogRoute, LogFileLocationProviding {
         return baseDirectory.appendingPathComponent(fileName)
     }
 
-    /// Returns whether this route should receive a message with the requested level and verbosity.
+    /// Checks whether this level can be logged independently of verbosity.
+    public func isEnabled(
+        for level: LogLevel
+    ) -> Bool {
+        level == .info || level == .error
+    }
+
+    /// Checks both verbosity and level for direct callers.
     ///
     /// File logging currently accepts `.info` and `.error` messages when the route verbosity includes the requested
     /// verbosity.
@@ -173,12 +180,6 @@ public final class FileLogRoute: LogRoute, LogFileLocationProviding {
     /// - Parameters:
     ///   - level: The severity of the candidate message.
     ///   - verbosity: The verbosity requested by the log call.
-    public func isEnabled(
-        for level: LogLevel
-    ) -> Bool {
-        level == .info || level == .error
-    }
-
     public func isEnabled(
         for level: LogLevel,
         verbosity: LogVerbosity

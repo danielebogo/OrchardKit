@@ -3,6 +3,23 @@ import Testing
 import os
 @testable import OrchardKitLogging
 
+/// The system filter should run once for an eligible event and never for rejected verbosity.
+@Test func test_logger_osLogFiltering_queriesOnlyEligibleEvents() {
+    var queries = 0
+    let writer = RecordingOSLogWriter { _ in
+        queries += 1
+        return true
+    }
+    let route = OSLogRoute(writer: writer)
+    let logger = OrchardKitLogging.Logger(routes: [route])
+
+    logger.log(.info, "normal")
+    logger.log(.info, "verbose", verbosity: .low)
+
+    #expect(queries == 1)
+    #expect(writer.entries.count == 1)
+}
+
 @Test(
     "OSLogRoute maps custom levels to OSLog types",
     arguments: [

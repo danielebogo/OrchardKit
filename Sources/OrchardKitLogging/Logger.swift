@@ -118,10 +118,10 @@ public final class Logger {
     ) -> [any LogRoute] {
         let snapshot = lock.withLock { routes }
         return snapshot.filter { route in
-            route.isEnabled(for: level) && route.isEnabled(
-                for: level,
-                verbosity: verbosity
-            )
+            if !route.isEnabled(for: level, verbosity: verbosity) {
+                return false
+            }
+            return route is any CombinedFilterRoute || route.isEnabled(for: level)
         }
     }
 

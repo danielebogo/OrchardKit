@@ -123,6 +123,44 @@ func test_fileLogRoute_changedPath_writesToCurrentFile(replace: Bool) throws {
     #expect(try Data(contentsOf: url) == Data("\(prefix)\(record.renderedMessage)\n".utf8))
 }
 
+/// A rotation during reopening must not allow truncation of the archived descriptor.
+@Test func test_fileLogRoute_rotationDuringReopen_preservesArchive() throws {
+    let manager = FileManager.default
+    let url = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let archive = url.appendingPathExtension("old")
+    defer {
+        try? manager.removeItem(at: url)
+        try? manager.removeItem(at: archive)
+    }
+    let record = fileRecord("current")
+    let expected = Data("\(record.renderedMessage)\n".utf8)
+    let original = Data(repeating: 65, count: expected.count)
+    var rotate = false
+    let system = FileLogRouteFileSystem(openFileHandle: { path in
+        let handle = try FileHandle(forWritingTo: path)
+        if rotate {
+            rotate = false
+            try manager.moveItem(at: path, to: archive)
+            try Data().write(to: path)
+        }
+        return handle
+    })
+    let route = try FileLogRoute(
+        fileURL: url,
+        maxBytes: expected.count,
+        fileSystem: system,
+        writeQueue: DispatchQueue(label: "rotation")
+    )
+
+    try original.write(to: url, options: .atomic)
+    rotate = true
+    route.log(record)
+    route.flushForTesting()
+
+    #expect(try Data(contentsOf: archive) == original)
+    #expect(try Data(contentsOf: url) == expected)
+}
+
 /// Makes the link shorter than the available space while its target fills the limit.
 @Test("FileLogRoute measures and truncates the symlink target")
 func test_fileLogRoute_symlink_boundsTargetWithoutReplacingLink() throws {

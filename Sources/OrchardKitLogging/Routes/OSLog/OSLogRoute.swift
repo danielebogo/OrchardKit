@@ -17,7 +17,7 @@ protocol OSLogWriting {
 }
 
 /// A route that forwards log messages to Apple unified logging.
-public struct OSLogRoute: LogRoute {
+public struct OSLogRoute: LogRoute, CombinedFilterRoute {
     private let writer: any OSLogWriting
     private let verbosity: LogVerbosity
 
@@ -52,17 +52,18 @@ public struct OSLogRoute: LogRoute {
         self.writer = writer
     }
 
-    /// Returns whether Apple unified logging is enabled for the level and this route accepts the requested verbosity.
-    ///
-    /// - Parameters:
-    ///   - level: The severity of the candidate message.
-    ///   - verbosity: The verbosity requested by the log call.
+    /// Checks whether this level can be logged independently of verbosity.
     public func isEnabled(
         for level: LogLevel
     ) -> Bool {
         writer.isEnabled(level: level.osLogType)
     }
 
+    /// Checks both verbosity and level for direct callers.
+    ///
+    /// - Parameters:
+    ///   - level: The severity of the candidate message.
+    ///   - verbosity: The verbosity requested by the log call.
     public func isEnabled(
         for level: LogLevel,
         verbosity: LogVerbosity
